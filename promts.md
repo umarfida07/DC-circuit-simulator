@@ -1,6 +1,11 @@
 # Prompt Log
 
 ## Prompt 1
-**Prompt:** (paste exactly what you sent the AI)
-**Worked?** Yes / Partly / No
-**Notes:** what was wrong, what you changed
+**Prompt:** Build a single-page web app in plain HTML, CSS and JavaScript. Show a grid where I can place a DC voltage source, resistors, a ground and wires, connect them, and set their values. Add a Run button that solves the circuit with nodal analysis and prints every node voltage and branch current. Start with the simplest version that works for one source and two resistors in series, and explain the code structure before writing it.
+**Worked?** Yes 
+**Notes:** I tested 12 V with two 1 kΩ resistors in series. Result matched my hand calculation: 6 mA, N2 = 6 V. The only problem was that I could not move or rotate a part once I had placed it on the simulator.
+
+## Prompt 2
+**Prompt:** In the simulator once i place a part, I am unable to move or rotate it can you fix that?
+**Worked?*Yes
+**Notes:** Dragging moved the parts and a button R rotated them, attached wires did not follow so I had to redraw them
