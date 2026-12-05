@@ -23,7 +23,7 @@ button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 #msg{padding:0 20px 6px;min-height:24px}
 .main{display:flex;flex-wrap:wrap;gap:14px;padding:0 20px 20px;align-items:flex-start}
 .board{flex:3 1 560px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:8px}
-svg{display:block;width:100%;height:auto;cursor:crosshair}
+svg{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
 .side{flex:1 1 260px;display:flex;flex-direction:column;gap:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px}
 table{width:100%;border-collapse:collapse}
@@ -251,10 +251,22 @@ function renderPanel() {
   let h = `<h3 style="margin-top:0">${e.name || nm[e.type]}</h3>`;
   if (e.type === 'R' || e.type === 'V')
     h += `<label>Value (${e.type === 'V' ? 'V' : 'Ω'}) <input id="val" type="number" step="any" value="${e.value}"></label><br><br>`;
+  if (e.type === 'R' || e.type === 'V') h += '<button id="rot">Rotate 90°</button> ';
   h += '<button id="del" class="danger">Delete</button>';
   p.innerHTML = h;
   if ($('val')) $('val').oninput = ev => { const v = parseFloat(ev.target.value); if (isFinite(v)) { e.value = v; changed(true); } };
   $('del').onclick = del;
+  if ($('rot')) $('rot').onclick = rotate;
+}
+
+// Rotate a resistor or source 90° clockwise, swinging it around its first end (the green dot)
+function rotate() {
+  const e = selected;
+  if (!e || (e.type !== 'R' && e.type !== 'V')) return;
+  const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y;
+  const nb = { x: e.a.x - dy, y: e.a.y + dx };
+  if (nb.x < 0 || nb.x > COLS || nb.y < 0 || nb.y > ROWS) { msg('No room to rotate here. Drag the part away from the edge first.', true); return; }
+  e.b = nb; msg(hints.select); changed();
 }
 
 function del() {
@@ -293,11 +305,49 @@ function hit(px, py) {
   return best;
 }
 
-svg.addEventListener('click', ev => {
+// Mouse position in board units, plus the nearest grid point
+function evPos(ev) {
   const r = svg.getBoundingClientRect();
   const px = (ev.clientX - r.left) * W / r.width, py = (ev.clientY - r.top) * H / r.height;
-  const p = { x: Math.max(0, Math.min(COLS, Math.round((px - M) / S))), y: Math.max(0, Math.min(ROWS, Math.round((py - M) / S))) };
-  if (tool === 'select') { selected = hit(px, py); renderPanel(); draw(); return; }
+  return { px, py, x: Math.max(0, Math.min(COLS, Math.round((px - M) / S))), y: Math.max(0, Math.min(ROWS, Math.round((py - M) / S))) };
+}
+
+// Select tool: press a part to select it, drag it to move it.
+// Only that part moves (a wire moves as a whole). Wires attached to it stay where they are.
+let drag = null;
+svg.addEventListener('pointerdown', ev => {
+  if (tool !== 'select') return;
+  const p = evPos(ev);
+  selected = hit(p.px, p.py); renderPanel(); draw();
+  if (!selected) return;
+  const s = selected;
+  const group = els.filter(e => (s.type === 'W' ? e.type === 'W' && e.grp === s.grp : e === s));
+  drag = { start: p, group, orig: group.map(e => ({ a: { ...e.a }, b: e.b && { ...e.b } })), moved: false };
+  svg.setPointerCapture(ev.pointerId);
+});
+svg.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  const p = evPos(ev);
+  let dx = p.x - drag.start.x, dy = p.y - drag.start.y;
+  const pts = drag.orig.flatMap(o => (o.b ? [o.a, o.b] : [o.a]));
+  const xs = pts.map(q => q.x), ys = pts.map(q => q.y);
+  dx = Math.max(-Math.min(...xs), Math.min(COLS - Math.max(...xs), dx)); // keep every end on the grid
+  dy = Math.max(-Math.min(...ys), Math.min(ROWS - Math.max(...ys), dy));
+  drag.group.forEach((e, i) => {
+    const o = drag.orig[i];
+    e.a = { x: o.a.x + dx, y: o.a.y + dy };
+    if (o.b) e.b = { x: o.b.x + dx, y: o.b.y + dy };
+  });
+  if (dx || dy) drag.moved = true;
+  draw();
+});
+const endDrag = () => { if (drag && drag.moved) changed(); drag = null; };
+svg.addEventListener('pointerup', endDrag);
+svg.addEventListener('pointercancel', endDrag);
+
+svg.addEventListener('click', ev => {
+  if (tool === 'select') return; // selecting and moving are handled by the pointer events above
+  const p = evPos(ev);
   if (tool === 'G') { add('G', p); changed(); return; }
   if (!pending) { pending = p; msg('Now click the second point.'); draw(); return; }
   if (pending.x === p.x && pending.y === p.y) return;
@@ -306,14 +356,14 @@ svg.addEventListener('click', ev => {
 });
 
 const hints = {
-  select: 'Select: click a part to edit or delete it.',
+  select: 'Select: click a part to edit or delete it, or drag it to move it. Press R or use Rotate to turn a resistor or source. Attached wires do not follow.',
   W: 'Wire: click a start point, then an end point. Wires join wherever they meet.',
   R: 'Resistor: click one end, then the other. The green dot marks the first end.',
   V: 'Voltage source: click the + end first, then the − end.',
   G: 'Ground: click a point to place the 0 V reference.'
 };
 function setTool(t) {
-  tool = t; pending = null;
+  tool = t; pending = null; svg.style.touchAction = t === 'select' ? 'none' : 'auto';
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   msg(hints[t]); draw();
 }
@@ -348,6 +398,7 @@ $('run').onclick = () => {
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape') { pending = null; draw(); }
   if (ev.key === 'Delete' && selected && document.activeElement.tagName !== 'INPUT') del();
+  if ((ev.key === 'r' || ev.key === 'R') && selected && document.activeElement.tagName !== 'INPUT') rotate();
 });
 
 setTool('select');
