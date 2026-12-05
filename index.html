@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DC Circuit Simulator</title>
+<style>
+:root{--bg:#f4f6f5;--panel:#fff;--ink:#16211d;--mute:#5f6f69;--line:#cfd8d4;--accent:#0b7a5b;--grid:#c3cec9;--err:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1714;--panel:#18231f;--ink:#e4efea;--mute:#93a69e;--line:#2c3b36;--accent:#4fd1a5;--grid:#2e3d37;--err:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:14px 20px 4px}
+h1{margin:0;font-size:22px}
+h3{margin:12px 0 6px;font-size:15px}
+.mute{color:var(--mute)}
+.bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 20px}
+button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+#run{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;margin-left:auto}
+.danger{color:var(--err);border-color:var(--err)}
+#msg{padding:0 20px 6px;min-height:24px}
+.main{display:flex;flex-wrap:wrap;gap:14px;padding:0 20px 20px;align-items:flex-start}
+.board{flex:3 1 560px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+svg{display:block;width:100%;height:auto;cursor:crosshair}
+.side{flex:1 1 260px;display:flex;flex-direction:column;gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+table{width:100%;border-collapse:collapse}
+td{padding:3px 0;border-bottom:1px solid var(--line)}
+td:last-child{text-align:right}
+input[type=number]{width:120px;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.err{color:var(--err);font-weight:600}
+.gd{fill:var(--grid)}
+.el path,.el rect,.el line{stroke:var(--ink);stroke-width:2.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.el.sel path,.el.sel rect,.el.sel line{stroke:var(--accent)}
+.mark{fill:var(--accent)}
+.pend{fill:none;stroke:var(--accent);stroke-width:2}
+text{fill:var(--ink);font:13px system-ui,sans-serif}
+.nv{fill:var(--accent);font-weight:700;paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+</style>
+</head>
+<body>
+<header>
+  <h1>DC Circuit Simulator</h1>
+  <div class="mute">Version 0.1: nodal analysis solver, placing parts on a grid. DC only.</div>
+</header>
+<div class="bar" id="bar">
+  <button data-tool="select">Select</button>
+  <button data-tool="W">Wire</button>
+  <button data-tool="R">Resistor</button>
+  <button data-tool="V">Voltage source</button>
+  <button data-tool="G">Ground</button>
+  <button id="example">Example</button>
+  <button id="clear">Clear</button>
+  <button id="run">Run</button>
+</div>
+<div id="msg" class="mute"></div>
+<div class="main">
+  <div class="board"><svg id="board" aria-label="Circuit grid"></svg></div>
+  <div class="side">
+    <div class="card" id="sel"></div>
+    <div class="card" id="out"></div>
+  </div>
+</div>
+
+<script>
+/* ============ 1. DATA ============
+   els = list of parts. Each part sits on grid points {x, y}.
+   type: 'R' resistor, 'V' voltage source, 'W' wire piece, 'G' ground.
+   Two-ended parts have a and b. For a source, a is the + end.
+   For a resistor, positive current means flowing from a to b. */
+const COLS = 22, ROWS = 13, S = 40, M = 20;
+const W = COLS * S + 2 * M, H = ROWS * S + 2 * M;
+const X = x => M + x * S, Y = y => M + y * S, K = p => p.x + ',' + p.y;
+const cnt = { R: 0, V: 0 };
+let els = [], nextId = 1, nextGrp = 1;
+let tool = 'select', pending = null, selected = null, labels = null;
+const $ = id => document.getElementById(id);
+const svg = $('board');
+svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+/* ============ 2. SOLVER ============
+   Input: the parts list. Output: { error } or { nodes, currents }.
+   Uses modified nodal analysis: unknowns are the node voltages
+   plus one current for every voltage source. */
+function solveCircuit(els) {
+  // Step 1: merge grid points joined by wires (union-find) into nodes
+  const parent = {};
+  const find = k => {
+    if (parent[k] === undefined) parent[k] = k;
+    while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; }
+    return k;
+  };
+  const union = (a, b) => { parent[find(a)] = find(b); };
+  for (const e of els) { find(K(e.a)); if (e.b) find(K(e.b)); }
+  for (const e of els) if (e.type === 'W') union(K(e.a), K(e.b));
+  const grounds = els.filter(e => e.type === 'G');
+  if (!grounds.length) return { error: 'No ground. Add a ground symbol to set the 0 V reference.' };
+  for (const g of grounds) union(K(g.a), K(grounds[0].a)); // all grounds are one node
+  const gRoot = find(K(grounds[0].a));
+
+  // Step 2: check for errors
+  const parts = els.filter(e => e.type === 'R' || e.type === 'V');
+  if (!parts.length) return { error: 'Add at least one voltage source and one resistor.' };
+  const srcs = parts.filter(e => e.type === 'V');
+  if (!srcs.length) return { error: 'Add a voltage source.' };
+  for (const e of parts) {
+    if (!isFinite(e.value)) return { error: `${e.name} has no valid value.` };
+    if (e.type === 'R' && e.value <= 0) return { error: `${e.name} must have a resistance above 0 Ω.` };
+    if (e.type === 'V' && find(K(e.a)) === find(K(e.b)))
+      return { error: `Shorted source: both ends of ${e.name} are joined by wire.` };
+  }
+  // every node must be reachable from ground through parts
+  const roots = new Set();
+  for (const e of parts) { roots.add(find(K(e.a))); roots.add(find(K(e.b))); }
+  const seen = new Set([gRoot]), queue = [gRoot];
+  while (queue.length) {
+    const r = queue.pop();
+    for (const e of parts) {
+      const ra = find(K(e.a)), rb = find(K(e.b));
+      const o = ra === r ? rb : rb === r ? ra : null;
+      if (o !== null && !seen.has(o)) { seen.add(o); queue.push(o); }
+    }
+  }
+  if ([...roots].some(r => !seen.has(r)))
+    return { error: 'Floating node: part of the circuit is not connected to ground.' };
+
+  // Step 3: build the matrix A·x = z
+  const idx = {}; let n = 0;
+  for (const r of roots) if (r !== gRoot) idx[r] = n++;
+  const m = srcs.length, size = n + m;
+  const A = Array.from({ length: size }, () => Array(size).fill(0));
+  const z = Array(size).fill(0);
+  const ix = r => (r === gRoot ? -1 : idx[r]); // -1 means ground (not an unknown)
+  for (const e of parts.filter(p => p.type === 'R')) {
+    const g = 1 / e.value, i = ix(find(K(e.a))), j = ix(find(K(e.b)));
+    if (i >= 0) A[i][i] += g;
+    if (j >= 0) A[j][j] += g;
+    if (i >= 0 && j >= 0) { A[i][j] -= g; A[j][i] -= g; }
+  }
+  srcs.forEach((e, k) => {
+    const row = n + k, i = ix(find(K(e.a))), j = ix(find(K(e.b)));
+    if (i >= 0) { A[i][row] += 1; A[row][i] += 1; }
+    if (j >= 0) { A[j][row] -= 1; A[row][j] -= 1; }
+    z[row] = e.value; // equation: V(+) - V(-) = source voltage
+  });
+
+  // Step 4: solve
+  const x = gauss(A, z.slice());
+  if (!x) return { error: 'Cannot solve this circuit. Usually two voltage sources conflict or form a loop.' };
+
+  // Step 5: read out voltages and currents
+  const volt = r => (r === gRoot ? 0 : x[idx[r]]);
+  const rep = {};
+  for (const key of Object.keys(parent)) {
+    const r = find(key);
+    if (rep[r] === undefined) { const [px, py] = key.split(',').map(Number); rep[r] = { x: px, y: py }; }
+  }
+  const nodes = [...roots].filter(r => r !== gRoot).map((r, i) => ({ name: 'N' + (i + 1), v: volt(r), pt: rep[r] }));
+  const currents = parts.map(e => {
+    if (e.type === 'R') {
+      const i = (volt(find(K(e.a))) - volt(find(K(e.b)))) / e.value;
+      return { name: e.name, i, note: 'a → b' };
+    }
+    return { name: e.name, i: -x[n + srcs.indexOf(e)], note: 'out of +' };
+  });
+  return { nodes, currents };
+}
+
+// Gaussian elimination with partial pivoting. Returns null if singular.
+function gauss(A, z) {
+  const n = z.length;
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-14) return null;
+    [A[c], A[p]] = [A[p], A[c]]; [z[c], z[p]] = [z[p], z[c]];
+    for (let r = c + 1; r < n; r++) {
+      const f = A[r][c] / A[c][c];
+      for (let k = c; k < n; k++) A[r][k] -= f * A[c][k];
+      z[r] -= f * z[c];
+    }
+  }
+  const x = Array(n).fill(0);
+  for (let r = n - 1; r >= 0; r--) {
+    let s = z[r];
+    for (let k = r + 1; k < n; k++) s -= A[r][k] * x[k];
+    x[r] = s / A[r][r];
+  }
+  return x;
+}
+
+/* ============ 3. DRAWING AND UI ============ */
+function fmt(v, u) {
+  if (Math.abs(v) < 1e-12) return '0 ' + u;
+  const pre = [[1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n']];
+  const a = Math.abs(v);
+  for (const [f, s] of pre) if (a >= f * 0.9995) return +(v / f).toPrecision(4) + ' ' + s + u;
+  return v.toExponential(2) + ' ' + u;
+}
+const isSel = e => selected && (e.type === 'W' ? selected.type === 'W' && selected.grp === e.grp : e === selected);
+
+function drawEl(e) {
+  const ax = X(e.a.x), ay = Y(e.a.y), c = 'el' + (isSel(e) ? ' sel' : '');
+  if (e.type === 'G')
+    return `<g class="${c}" transform="translate(${ax},${ay})"><path d="M0 0V12M-12 12H12M-8 17H8M-4 22H4"/></g>`;
+  const bx = X(e.b.x), by = Y(e.b.y);
+  if (e.type === 'W') return `<g class="${c}"><line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"/></g>`;
+  const len = Math.hypot(bx - ax, by - ay), h = len / 2, ang = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
+  const ux = (bx - ax) / len, uy = (by - ay) / len, mx = (ax + bx) / 2, my = (ay + by) / 2;
+  let body, extra = '';
+  if (e.type === 'R') {
+    const bh = Math.min(26, h - 6);
+    body = `<path d="M${-h} 0H${-bh}M${bh} 0H${h}"/><rect x="${-bh}" y="-8" width="${2 * bh}" height="16"/>`;
+  } else {
+    body = `<path d="M${-h} 0H-5M5 0H${h}M-5 -13V13M5 -7V7"/>`;
+    extra = `<text x="${ax + ux * 14 - uy * 14}" y="${ay + uy * 14 + ux * 14 + 4}" text-anchor="middle">+</text>`;
+  }
+  const horiz = Math.abs(bx - ax) >= Math.abs(by - ay);
+  const lx = horiz ? mx : mx + 16, ly = horiz ? my - 16 : my + 4;
+  const label = `${e.name} ${fmt(e.value, e.type === 'V' ? 'V' : 'Ω')}`;
+  return `<g class="${c}"><g transform="translate(${mx},${my}) rotate(${ang})">${body}</g></g>` +
+    `<circle class="mark" cx="${ax}" cy="${ay}" r="3.5"/>${extra}` +
+    `<text x="${lx}" y="${ly}" text-anchor="${horiz ? 'middle' : 'start'}">${label}</text>`;
+}
+
+function draw() {
+  let s = '';
+  for (let x = 0; x <= COLS; x++) for (let y = 0; y <= ROWS; y++)
+    s += `<circle class="gd" cx="${X(x)}" cy="${Y(y)}" r="1.8"/>`;
+  for (const e of els) s += drawEl(e);
+  if (pending) s += `<circle class="pend" cx="${X(pending.x)}" cy="${Y(pending.y)}" r="7"/>`;
+  if (labels) for (const l of labels) s += `<text class="nv" x="${X(l.x) + 8}" y="${Y(l.y) - 10}">${l.t}</text>`;
+  svg.innerHTML = s;
+}
+
+function msg(t, bad) { $('msg').textContent = t; $('msg').className = bad ? 'err' : 'mute'; }
+
+function changed(keepPanel) {
+  labels = null;
+  $('out').innerHTML = '<span class="mute">Press Run to solve the circuit.</span>';
+  if (!keepPanel) renderPanel();
+  draw();
+}
+
+function renderPanel() {
+  const p = $('sel');
+  if (!selected) { p.innerHTML = '<span class="mute">Nothing selected. With the Select tool, click a part to change its value or delete it.</span>'; return; }
+  const e = selected, nm = { R: 'Resistor', V: 'Voltage source', W: 'Wire', G: 'Ground' };
+  let h = `<h3 style="margin-top:0">${e.name || nm[e.type]}</h3>`;
+  if (e.type === 'R' || e.type === 'V')
+    h += `<label>Value (${e.type === 'V' ? 'V' : 'Ω'}) <input id="val" type="number" step="any" value="${e.value}"></label><br><br>`;
+  h += '<button id="del" class="danger">Delete</button>';
+  p.innerHTML = h;
+  if ($('val')) $('val').oninput = ev => { const v = parseFloat(ev.target.value); if (isFinite(v)) { e.value = v; changed(true); } };
+  $('del').onclick = del;
+}
+
+function del() {
+  if (!selected) return;
+  const s = selected;
+  els = els.filter(e => (s.type === 'W' ? !(e.type === 'W' && e.grp === s.grp) : e !== s));
+  selected = null; changed();
+}
+
+function add(type, a, b) {
+  if (type === 'G') { els.push({ id: nextId++, type, a: { ...a } }); return; }
+  if (type === 'W') { // split into one-cell pieces so wires join at every grid point
+    const g = nextGrp++, dx = Math.sign(b.x - a.x), dy = Math.sign(b.y - a.y);
+    let c = { x: a.x, y: a.y };
+    while (c.x !== b.x || c.y !== b.y) {
+      const nx = { x: c.x + dx, y: c.y + dy };
+      els.push({ id: nextId++, type: 'W', a: c, b: nx, grp: g }); c = nx;
+    }
+    return;
+  }
+  els.push({ id: nextId++, type, a: { ...a }, b: { ...b }, value: type === 'V' ? 12 : 1000, name: type + (++cnt[type]) });
+}
+
+function segDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - x1 - t * dx, py - y1 - t * dy);
+}
+function hit(px, py) {
+  let best = null, bd = 10;
+  for (const e of els) {
+    const d = e.type === 'G' ? Math.hypot(px - X(e.a.x), py - (Y(e.a.y) + 10))
+      : segDist(px, py, X(e.a.x), Y(e.a.y), X(e.b.x), Y(e.b.y));
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
+
+svg.addEventListener('click', ev => {
+  const r = svg.getBoundingClientRect();
+  const px = (ev.clientX - r.left) * W / r.width, py = (ev.clientY - r.top) * H / r.height;
+  const p = { x: Math.max(0, Math.min(COLS, Math.round((px - M) / S))), y: Math.max(0, Math.min(ROWS, Math.round((py - M) / S))) };
+  if (tool === 'select') { selected = hit(px, py); renderPanel(); draw(); return; }
+  if (tool === 'G') { add('G', p); changed(); return; }
+  if (!pending) { pending = p; msg('Now click the second point.'); draw(); return; }
+  if (pending.x === p.x && pending.y === p.y) return;
+  if (pending.x !== p.x && pending.y !== p.y) { msg('Parts must be in a straight line: same row or same column.', true); return; }
+  add(tool, pending, p); pending = null; setTool(tool); changed();
+});
+
+const hints = {
+  select: 'Select: click a part to edit or delete it.',
+  W: 'Wire: click a start point, then an end point. Wires join wherever they meet.',
+  R: 'Resistor: click one end, then the other. The green dot marks the first end.',
+  V: 'Voltage source: click the + end first, then the − end.',
+  G: 'Ground: click a point to place the 0 V reference.'
+};
+function setTool(t) {
+  tool = t; pending = null;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  msg(hints[t]); draw();
+}
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+
+function reset(withExample) {
+  els = []; cnt.R = 0; cnt.V = 0; nextId = 1; nextGrp = 1; selected = null; pending = null;
+  if (withExample) { // 12 V source, two 1 kΩ resistors in series
+    add('V', { x: 4, y: 3 }, { x: 4, y: 9 });
+    add('R', { x: 4, y: 3 }, { x: 10, y: 3 });
+    add('R', { x: 10, y: 3 }, { x: 10, y: 9 });
+    add('W', { x: 4, y: 9 }, { x: 10, y: 9 });
+    add('G', { x: 4, y: 9 });
+  }
+  changed();
+}
+$('example').onclick = () => reset(true);
+$('clear').onclick = () => reset(false);
+
+$('run').onclick = () => {
+  const r = solveCircuit(els);
+  if (r.error) { labels = null; $('out').innerHTML = `<p class="err" style="margin:0">⚠ ${r.error}</p>`; draw(); return; }
+  labels = r.nodes.map(n => ({ x: n.pt.x, y: n.pt.y, t: `${n.name} = ${fmt(n.v, 'V')}` }));
+  let h = '<h3 style="margin-top:0">Node voltages</h3><table><tr><td>GND</td><td>0 V</td></tr>';
+  for (const n of r.nodes) h += `<tr><td>${n.name} <span class="mute">(col ${n.pt.x}, row ${n.pt.y})</span></td><td>${fmt(n.v, 'V')}</td></tr>`;
+  h += '</table><h3>Branch currents</h3><table>';
+  for (const c of r.currents) h += `<tr><td>${c.name} <span class="mute">(${c.note})</span></td><td>${fmt(c.i, 'A')}</td></tr>`;
+  h += '</table><p class="mute" style="margin:8px 0 0">Resistor current is positive when it flows from the green dot end to the other end. Source current is what it delivers out of its + end.</p>';
+  $('out').innerHTML = h; draw();
+};
+
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') { pending = null; draw(); }
+  if (ev.key === 'Delete' && selected && document.activeElement.tagName !== 'INPUT') del();
+});
+
+setTool('select');
+reset(true);
+</script>
+</body>
+</html>
