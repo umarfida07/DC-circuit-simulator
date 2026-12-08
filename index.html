@@ -24,11 +24,13 @@ button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .main{display:flex;flex-wrap:wrap;gap:14px;padding:0 20px 20px;align-items:flex-start}
 .board{flex:3 1 560px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:8px}
 svg{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
-.side{flex:1 1 260px;display:flex;flex-direction:column;gap:12px}
+.side{flex:1 1 380px;display:flex;flex-direction:column;gap:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px}
 table{width:100%;border-collapse:collapse}
 td{padding:3px 0;border-bottom:1px solid var(--line)}
-td:last-child{text-align:right}
+td{font-size:14px}
+td+td{text-align:right}
+select{font:inherit;padding:2px 4px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
 input[type=number]{width:120px;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
 .err{color:var(--err);font-weight:600}
 .gd{fill:var(--grid)}
@@ -147,6 +149,7 @@ function solveCircuit(els) {
   });
 
   // Step 4: solve
+  const A0 = A.map(row => row.slice()); // untouched copy, reused for Thevenin below
   const x = gauss(A, z.slice());
   if (!x) return { error: 'Cannot solve this circuit. Usually two voltage sources conflict or form a loop.' };
 
@@ -157,15 +160,27 @@ function solveCircuit(els) {
     const r = find(key);
     if (rep[r] === undefined) { const [px, py] = key.split(',').map(Number); rep[r] = { x: px, y: py }; }
   }
-  const nodes = [...roots].filter(r => r !== gRoot).map((r, i) => ({ name: 'N' + (i + 1), v: volt(r), pt: rep[r] }));
+  const nodes = [...roots].filter(r => r !== gRoot).map((r, i) => ({ name: 'N' + (i + 1), v: volt(r), pt: rep[r], ix: i }));
   const currents = parts.map(e => {
-    if (e.type === 'R') {
-      const i = (volt(find(K(e.a))) - volt(find(K(e.b)))) / e.value;
-      return { name: e.name, i, note: 'a → b' };
-    }
-    return { name: e.name, i: -x[n + srcs.indexOf(e)], note: 'out of +' };
+    const v = volt(find(K(e.a))) - volt(find(K(e.b))); // voltage from end a to end b
+    if (e.type === 'R') { const i = v / e.value; return { name: e.name, v, i, p: v * i, note: 'a → b' }; }
+    const i = -x[n + srcs.indexOf(e)]; // current delivered out of the + end
+    return { name: e.name, v, i, p: v * i, note: 'out of +', src: true };
   });
-  return { nodes, currents };
+  // Thevenin between two nodes (ia, ib = matrix index, -1 = ground).
+  // Vth = open-circuit voltage from the normal solution.
+  // Rth: set every source to 0 (z = 0 keeps the "V+ - V- = 0" rows, so sources become wires),
+  // push 1 A into node a and out of node b, and read the voltage between them.
+  const thev = (ia, ib) => {
+    const z1 = Array(size).fill(0);
+    if (ia >= 0) z1[ia] += 1;
+    if (ib >= 0) z1[ib] -= 1;
+    const y = gauss(A0.map(row => row.slice()), z1);
+    if (!y) return null;
+    const va = ia >= 0 ? x[ia] : 0, vb = ib >= 0 ? x[ib] : 0;
+    return { vth: va - vb, rth: (ia >= 0 ? y[ia] : 0) - (ib >= 0 ? y[ib] : 0) };
+  };
+  return { nodes, currents, thev };
 }
 
 // Gaussian elimination with partial pivoting. Returns null if singular.
@@ -383,16 +398,40 @@ function reset(withExample) {
 $('example').onclick = () => reset(true);
 $('clear').onclick = () => reset(false);
 
+let lastResult = null;
+function renderThev() {
+  const a = +$('ta').value, b = +$('tb').value, o = $('thev');
+  if (a === b) { o.innerHTML = '<p class="mute" style="margin:6px 0 0">Pick two different terminals.</p>'; return; }
+  const t = lastResult.thev(a, b);
+  if (!t) { o.innerHTML = '<p class="err" style="margin:6px 0 0">Cannot compute an equivalent for these terminals.</p>'; return; }
+  const zero = t.rth < 1e-9;
+  o.innerHTML = '<table>' +
+    `<tr><td>V<sub>th</sub> (open circuit)</td><td>${fmt(t.vth, 'V')}</td></tr>` +
+    `<tr><td>R<sub>th</sub> (sources set to 0)</td><td>${fmt(t.rth, 'Ω')}</td></tr>` +
+    `<tr><td>I<sub>N</sub> = V<sub>th</sub> / R<sub>th</sub></td><td>${zero ? 'n/a (R_th = 0)' : fmt(t.vth / t.rth, 'A')}</td></tr>` +
+    `<tr><td>Max power (load = R<sub>th</sub>)</td><td>${zero ? 'n/a' : fmt(t.vth * t.vth / (4 * t.rth), 'W')}</td></tr></table>` +
+    '<p class="mute" style="margin:8px 0 0">V<sub>th</sub> is measured from the first terminal to the second.</p>';
+}
+
 $('run').onclick = () => {
   const r = solveCircuit(els);
   if (r.error) { labels = null; $('out').innerHTML = `<p class="err" style="margin:0">⚠ ${r.error}</p>`; draw(); return; }
   labels = r.nodes.map(n => ({ x: n.pt.x, y: n.pt.y, t: `${n.name} = ${fmt(n.v, 'V')}` }));
   let h = '<h3 style="margin-top:0">Node voltages</h3><table><tr><td>GND</td><td>0 V</td></tr>';
   for (const n of r.nodes) h += `<tr><td>${n.name} <span class="mute">(col ${n.pt.x}, row ${n.pt.y})</span></td><td>${fmt(n.v, 'V')}</td></tr>`;
-  h += '</table><h3>Branch currents</h3><table>';
-  for (const c of r.currents) h += `<tr><td>${c.name} <span class="mute">(${c.note})</span></td><td>${fmt(c.i, 'A')}</td></tr>`;
-  h += '</table><p class="mute" style="margin:8px 0 0">Resistor current is positive when it flows from the green dot end to the other end. Source current is what it delivers out of its + end.</p>';
-  $('out').innerHTML = h; draw();
+  h += '</table><h3>Elements</h3><table><tr class="mute"><td>Part</td><td>Voltage</td><td>Current</td><td>Power</td></tr>';
+  for (const c of r.currents) h += `<tr><td>${c.name}</td><td>${fmt(c.v, 'V')}</td><td>${fmt(c.i, 'A')}</td><td>${fmt(c.p, 'W')}</td></tr>`;
+  h += '</table><p class="mute" style="margin:8px 0 0">Resistor: current is positive from the green dot end, and power is absorbed. Source: current and power are delivered out of the + end.</p>';
+  const sc = r.currents.filter(c => c.src);
+  const pin = sc.reduce((s, c) => s + c.p, 0), pout = r.currents.filter(c => !c.src).reduce((s, c) => s + c.p, 0);
+  h += `<h3>Power check</h3><table><tr><td>Delivered by sources</td><td>${fmt(pin, 'W')}</td></tr><tr><td>Absorbed by resistors</td><td>${fmt(pout, 'W')}</td></tr></table>`;
+  if (sc.length === 1 && Math.abs(sc[0].i) > 1e-12)
+    h += `<h3>Equivalent resistance</h3><p style="margin:0">${fmt(sc[0].v / sc[0].i, 'Ω')} as seen by ${sc[0].name}</p>`;
+  const opts = '<option value="-1">GND</option>' + r.nodes.map(n => `<option value="${n.ix}">${n.name}</option>`).join('');
+  h += `<h3>Thevenin / Norton equivalent</h3><div>Between <select id="ta">${opts}</select> and <select id="tb">${opts}</select></div><div id="thev"></div>`;
+  lastResult = r; $('out').innerHTML = h;
+  $('ta').value = String(r.nodes[r.nodes.length - 1].ix); $('tb').value = '-1';
+  $('ta').onchange = $('tb').onchange = renderThev; renderThev(); draw();
 };
 
 document.addEventListener('keydown', ev => {
