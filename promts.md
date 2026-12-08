@@ -9,3 +9,8 @@
 **Prompt:** In the simulator once i place a part, I am unable to move or rotate it can you fix that?
 **Worked?*Yes
 **Notes:** Dragging moved the parts and a button R rotated them, attached wires did not follow so I had to redraw them
+
+## Prompt 3
+**Prompt:** Can you make the simulator to include more details about the circuit like the thevian output, and generally more details about the circuit's output?
+**Worked?*Yes
+**Notes:** I now get more output details when i run the code.
