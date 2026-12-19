@@ -19,6 +19,8 @@ h3{margin:16px 0 6px;font-size:12px;font-weight:700;letter-spacing:.07em;text-tr
 .group{display:flex;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
 button{font:inherit;font-size:14px;font-weight:500;padding:6px 13px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink);cursor:pointer;transition:background .12s,border-color .12s}
 button:hover{background:var(--accent-soft)}
+button:disabled{opacity:.4;cursor:default}
+button:disabled:hover{background:transparent}
 button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #run{margin-left:auto;background:var(--accent);color:var(--accent-ink);font-weight:600;padding:9px 24px;border-radius:10px;box-shadow:var(--shadow)}
@@ -46,6 +48,8 @@ select{font:inherit;font-size:14px;padding:3px 6px;border:1px solid var(--line);
 .el path,.el line{stroke:var(--ink);stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .el rect{stroke:var(--ink);stroke-width:3;fill:var(--panel);stroke-linejoin:round}
 .el.sel path,.el.sel line,.el.sel rect{stroke:var(--accent)}
+.el circle{fill:var(--panel);stroke:var(--ink);stroke-width:2.5}
+.el.sel circle{stroke:var(--accent)}
 .mark{fill:var(--accent)}
 .pend{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2}
 text{fill:var(--ink);font:600 13px system-ui,sans-serif}
@@ -55,7 +59,7 @@ text{fill:var(--ink);font:600 13px system-ui,sans-serif}
 </head>
 <body>
 <header>
-  <div class="title"><h1>DC Circuit Simulator</h1><span class="badge">v0.3</span></div>
+  <div class="title"><h1>DC Circuit Simulator</h1><span class="badge">v0.4</span></div>
   <div class="mute">Place parts on the grid, press Run, and read every voltage, current and power. DC only.</div>
 </header>
 <div class="bar" id="bar">
@@ -64,7 +68,12 @@ text{fill:var(--ink);font:600 13px system-ui,sans-serif}
     <button data-tool="W">Wire</button>
     <button data-tool="R">Resistor</button>
     <button data-tool="V">Voltage source</button>
+    <button data-tool="S">Switch</button>
     <button data-tool="G">Ground</button>
+  </div>
+  <div class="group">
+    <button id="undo" title="Undo (Ctrl+Z)" disabled>&#8630; Undo</button>
+    <button id="redo" title="Redo (Ctrl+Y)" disabled>&#8631; Redo</button>
   </div>
   <div class="group">
     <button id="example">Example</button>
@@ -90,7 +99,7 @@ text{fill:var(--ink);font:600 13px system-ui,sans-serif}
 const COLS = 22, ROWS = 13, S = 40, M = 20;
 const W = COLS * S + 2 * M, H = ROWS * S + 2 * M;
 const X = x => M + x * S, Y = y => M + y * S, K = p => p.x + ',' + p.y;
-const cnt = { R: 0, V: 0 };
+const cnt = { R: 0, V: 0, S: 0 };
 let els = [], nextId = 1, nextGrp = 1;
 let tool = 'select', pending = null, selected = null, labels = null;
 const $ = id => document.getElementById(id);
@@ -111,7 +120,7 @@ function solveCircuit(els) {
   };
   const union = (a, b) => { parent[find(a)] = find(b); };
   for (const e of els) { find(K(e.a)); if (e.b) find(K(e.b)); }
-  for (const e of els) if (e.type === 'W') union(K(e.a), K(e.b));
+  for (const e of els) if (e.type === 'W' || (e.type === 'S' && e.closed)) union(K(e.a), K(e.b)); // a closed switch is just a wire
   const grounds = els.filter(e => e.type === 'G');
   if (!grounds.length) return { error: 'No ground. Add a ground symbol to set the 0 V reference.' };
   for (const g of grounds) union(K(g.a), K(grounds[0].a)); // all grounds are one node
@@ -248,13 +257,16 @@ function drawEl(e) {
   if (e.type === 'R') {
     const bh = Math.min(26, h - 6);
     body = `<path d="M${-h} 0H${-bh}M${bh} 0H${h}"/><rect x="${-bh}" y="-8" width="${2 * bh}" height="16"/>`;
+  } else if (e.type === 'S') {
+    const bh = Math.min(22, h - 6);
+    body = `<path d="M${-h} 0H${-bh}M${bh} 0H${h}${e.closed ? `M${-bh} 0H${bh}` : `M${-bh} 0L${bh - 4} ${-bh * 0.7}`}"/><circle cx="${-bh}" cy="0" r="3.5"/><circle cx="${bh}" cy="0" r="3.5"/>`;
   } else {
     body = `<path d="M${-h} 0H-5M5 0H${h}M-5 -13V13M5 -7V7"/>`;
     extra = `<text x="${ax + ux * 14 - uy * 14}" y="${ay + uy * 14 + ux * 14 + 4}" text-anchor="middle">+</text>`;
   }
   const horiz = Math.abs(bx - ax) >= Math.abs(by - ay);
   const lx = horiz ? mx : mx + 16, ly = horiz ? my - 16 : my + 4;
-  const label = `${e.name} ${fmt(e.value, e.type === 'V' ? 'V' : 'Ω')}`;
+  const label = e.type === 'S' ? `${e.name} ${e.closed ? 'closed' : 'open'}` : `${e.name} ${fmt(e.value, e.type === 'V' ? 'V' : 'Ω')}`;
   return `<g class="${c}"><g transform="translate(${mx},${my}) rotate(${ang})">${body}</g></g>` +
     `<circle class="mark" cx="${ax}" cy="${ay}" r="3.5"/>${extra}` +
     `<text x="${lx}" y="${ly}" text-anchor="${horiz ? 'middle' : 'start'}">${label}</text>`;
@@ -272,8 +284,29 @@ function draw() {
 
 function msg(t, bad) { $('msg').textContent = t; $('msg').className = bad ? 'err' : 'mute'; }
 
-function changed(keepPanel) {
-  labels = null;
+// ---- undo / redo: every change to the circuit stores the state before it ----
+let undoStack = [], redoStack = [], last = null, lastKey = null, live = false;
+const snapshot = () => JSON.stringify({ els, cnt, nextId, nextGrp });
+function updateUndo() { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length; }
+function commit(key) { // repeated edits with the same key (typing a value) count as one step
+  const now = snapshot();
+  if (last !== null && now !== last && !(key && key === lastKey)) {
+    undoStack.push(last); if (undoStack.length > 100) undoStack.shift(); redoStack = [];
+  }
+  last = now; lastKey = key || null; updateUndo();
+}
+function restore(str) {
+  const st = JSON.parse(str);
+  els = st.els; Object.assign(cnt, st.cnt); nextId = st.nextId; nextGrp = st.nextGrp;
+  selected = null; pending = null; last = str; lastKey = null;
+  refresh(); updateUndo();
+}
+function undo() { if (undoStack.length) { redoStack.push(last); restore(undoStack.pop()); } }
+function redo() { if (redoStack.length) { undoStack.push(last); restore(redoStack.pop()); } }
+$('undo').onclick = undo; $('redo').onclick = redo;
+function changed(keepPanel, key) { refresh(keepPanel); commit(key); }
+function refresh(keepPanel) {
+  live = false; labels = null;
   $('out').innerHTML = '<span class="mute">Press Run to solve the circuit.</span>';
   if (!keepPanel) renderPanel();
   draw();
@@ -286,22 +319,35 @@ function renderPanel() {
   let h = `<h3 style="margin-top:0">${e.name || nm[e.type]}</h3>`;
   if (e.type === 'R' || e.type === 'V')
     h += `<label>Value (${e.type === 'V' ? 'V' : 'Ω'}) <input id="val" type="number" step="any" value="${e.value}"></label><br><br>`;
-  if (e.type === 'R' || e.type === 'V') h += '<button id="rot">Rotate 90°</button> ';
+  if (e.type === 'S') h += `<button id="tog">${e.closed ? 'Open' : 'Close'} switch</button> `;
+  if (e.type === 'R' || e.type === 'V' || e.type === 'S') h += '<button id="rot">Rotate 90°</button> ';
   h += '<button id="del" class="danger">Delete</button>';
   p.innerHTML = h;
-  if ($('val')) $('val').oninput = ev => { const v = parseFloat(ev.target.value); if (isFinite(v)) { e.value = v; changed(true); } };
+  if ($('val')) $('val').oninput = ev => { const v = parseFloat(ev.target.value); if (isFinite(v)) { e.value = v; changed(true, 'val' + e.id); } };
   $('del').onclick = del;
   if ($('rot')) $('rot').onclick = rotate;
+  if ($('tog')) $('tog').onclick = () => toggle(e);
 }
 
 // Rotate a resistor or source 90° clockwise, swinging it around its first end (the green dot)
 function rotate() {
   const e = selected;
-  if (!e || (e.type !== 'R' && e.type !== 'V')) return;
+  if (!e || (e.type !== 'R' && e.type !== 'V' && e.type !== 'S')) return;
   const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y;
   const nb = { x: e.a.x - dy, y: e.a.y + dx };
   if (nb.x < 0 || nb.x > COLS || nb.y < 0 || nb.y > ROWS) { msg('No room to rotate here. Drag the part away from the edge first.', true); return; }
+  const ob = e.b; // wires touching the end that swings round follow it
+  for (const w of els) if (w.type === 'W') {
+    if (w.a.x === ob.x && w.a.y === ob.y) w.a = { ...nb };
+    if (w.b.x === ob.x && w.b.y === ob.y) w.b = { ...nb };
+  }
   e.b = nb; msg(hints.select); changed();
+}
+// Flip a switch. If results are on screen, solve again straight away.
+function toggle(e) {
+  const wasLive = live;
+  e.closed = !e.closed; changed();
+  if (wasLive) $('run').onclick();
 }
 
 function del() {
@@ -322,7 +368,9 @@ function add(type, a, b) {
     }
     return;
   }
-  els.push({ id: nextId++, type, a: { ...a }, b: { ...b }, value: type === 'V' ? 12 : 1000, name: type + (++cnt[type]) });
+  els.push(type === 'S'
+    ? { id: nextId++, type, a: { ...a }, b: { ...b }, closed: true, name: 'S' + (++cnt.S) }
+    : { id: nextId++, type, a: { ...a }, b: { ...b }, value: type === 'V' ? 12 : 1000, name: type + (++cnt[type]) });
 }
 
 function segDist(px, py, x1, y1, x2, y2) {
@@ -348,7 +396,7 @@ function evPos(ev) {
 }
 
 // Select tool: press a part to select it, drag it to move it.
-// Only that part moves (a wire moves as a whole). Wires attached to it stay where they are.
+// A wire moves as a whole. Wires touching a part's ends stretch to follow it.
 let drag = null;
 svg.addEventListener('pointerdown', ev => {
   if (tool !== 'select') return;
@@ -357,7 +405,12 @@ svg.addEventListener('pointerdown', ev => {
   if (!selected) return;
   const s = selected;
   const group = els.filter(e => (s.type === 'W' ? e.type === 'W' && e.grp === s.grp : e === s));
-  drag = { start: p, group, orig: group.map(e => ({ a: { ...e.a }, b: e.b && { ...e.b } })), moved: false };
+  drag = { start: p, group, orig: group.map(e => ({ a: { ...e.a }, b: e.b && { ...e.b } })), moved: false, follow: [] };
+  if (s.type !== 'W') {
+    const ends = [s.a, s.b].filter(Boolean), at = q => ends.some(t => t.x === q.x && t.y === q.y);
+    for (const w of els) if (w.type === 'W' && (at(w.a) || at(w.b)))
+      drag.follow.push({ w, fa: at(w.a), fb: at(w.b), a: { ...w.a }, b: { ...w.b } });
+  }
   svg.setPointerCapture(ev.pointerId);
 });
 svg.addEventListener('pointermove', ev => {
@@ -373,10 +426,18 @@ svg.addEventListener('pointermove', ev => {
     e.a = { x: o.a.x + dx, y: o.a.y + dy };
     if (o.b) e.b = { x: o.b.x + dx, y: o.b.y + dy };
   });
+  for (const f of drag.follow) { // wire ends that sat on the part move with it
+    if (f.fa) f.w.a = { x: f.a.x + dx, y: f.a.y + dy };
+    if (f.fb) f.w.b = { x: f.b.x + dx, y: f.b.y + dy };
+  }
   if (dx || dy) drag.moved = true;
   draw();
 });
-const endDrag = () => { if (drag && drag.moved) changed(); drag = null; };
+const endDrag = () => {
+  if (drag && drag.moved) changed();
+  else if (drag && drag.group[0].type === 'S') toggle(drag.group[0]); // a plain click flips a switch
+  drag = null;
+};
 svg.addEventListener('pointerup', endDrag);
 svg.addEventListener('pointercancel', endDrag);
 
@@ -391,10 +452,11 @@ svg.addEventListener('click', ev => {
 });
 
 const hints = {
-  select: 'Select: click a part to edit or delete it, or drag it to move it. Press R or use Rotate to turn a resistor or source. Attached wires do not follow.',
+  select: 'Select: click a part to edit or delete it, or drag it to move it. Press R or use Rotate to turn a part. Wires attached to it follow. Click a switch to open or close it.',
   W: 'Wire: click a start point, then an end point. Wires join wherever they meet.',
   R: 'Resistor: click one end, then the other. The green dot marks the first end.',
   V: 'Voltage source: click the + end first, then the − end.',
+  S: 'Switch: click one end, then the other. In Select mode, click it to open or close it.',
   G: 'Ground: click a point to place the 0 V reference.'
 };
 function setTool(t) {
@@ -405,7 +467,7 @@ function setTool(t) {
 document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 
 function reset(withExample) {
-  els = []; cnt.R = 0; cnt.V = 0; nextId = 1; nextGrp = 1; selected = null; pending = null;
+  els = []; cnt.R = 0; cnt.V = 0; cnt.S = 0; nextId = 1; nextGrp = 1; selected = null; pending = null;
   if (withExample) { // 12 V source, two 1 kΩ resistors in series
     add('V', { x: 4, y: 3 }, { x: 4, y: 9 });
     add('R', { x: 4, y: 3 }, { x: 10, y: 3 });
@@ -434,6 +496,7 @@ function renderThev() {
 }
 
 $('run').onclick = () => {
+  live = true;
   const r = solveCircuit(els);
   if (r.error) { labels = null; $('out').innerHTML = `<p class="err" style="margin:0">⚠ ${r.error}</p>`; draw(); return; }
   labels = r.nodes.map(n => ({ x: n.pt.x, y: n.pt.y, t: `${n.name} = ${fmt(n.v, 'V')}` }));
@@ -455,9 +518,14 @@ $('run').onclick = () => {
 };
 
 document.addEventListener('keydown', ev => {
+  if ((ev.ctrlKey || ev.metaKey) && document.activeElement.tagName !== 'INPUT') {
+    const k = ev.key.toLowerCase();
+    if (k === 'z' && !ev.shiftKey) { ev.preventDefault(); undo(); }
+    if (k === 'y' || (k === 'z' && ev.shiftKey)) { ev.preventDefault(); redo(); }
+  }
   if (ev.key === 'Escape') { pending = null; draw(); }
   if (ev.key === 'Delete' && selected && document.activeElement.tagName !== 'INPUT') del();
-  if ((ev.key === 'r' || ev.key === 'R') && selected && document.activeElement.tagName !== 'INPUT') rotate();
+  if ((ev.key === 'r' || ev.key === 'R') && !ev.ctrlKey && !ev.metaKey && selected && document.activeElement.tagName !== 'INPUT') rotate();
 });
 
 setTool('select');
