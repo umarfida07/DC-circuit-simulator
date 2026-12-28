@@ -21,6 +21,7 @@ button{font:inherit;font-size:14px;font-weight:500;padding:6px 13px;border:1px s
 button:hover{background:var(--accent-soft)}
 button:disabled{opacity:.4;cursor:default}
 button:disabled:hover{background:transparent}
+.group select{border-color:transparent;background:transparent;cursor:pointer}
 button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #run{margin-left:auto;background:var(--accent);color:var(--accent-ink);font-weight:600;padding:9px 24px;border-radius:10px;box-shadow:var(--shadow)}
@@ -86,6 +87,16 @@ text{fill:var(--ink);font:600 13px system-ui,sans-serif}
   <div class="group">
     <button id="example">Example</button>
     <button id="clear">Clear</button>
+    <select id="lib" title="Load a test circuit">
+      <option value="">Test circuits…</option>
+      <option value="sp">1. Series-parallel</option>
+      <option value="two">2. Two sources</option>
+      <option value="bridge">3. Bridge</option>
+      <option value="sw">4. Switch (6 mA / 0 mA)</option>
+      <option value="noGround">Error: no ground</option>
+      <option value="openEnd">Error: unconnected end</option>
+      <option value="short">Error: shorted source</option>
+    </select>
   </div>
   <button id="run">&#9654; Run</button>
 </div>
@@ -558,6 +569,52 @@ $('file').onchange = async () => {
   $('file').value = '';
 };
 
+// ---- test circuits from the course checklist, loaded from the toolbar menu ----
+// LIBRARY START
+const put = (type, a, b, value) => { add(type, a, b); if (value !== undefined) els[els.length - 1].value = value; };
+const P = (x, y) => ({ x, y });
+const library = {
+  sp: () => { // 12 V -> 1k -> (1k parallel 1k)
+    put('V', P(4, 3), P(4, 9), 12); put('R', P(4, 3), P(8, 3), 1000);
+    put('R', P(8, 3), P(8, 9), 1000); add('W', P(8, 3), P(12, 3)); put('R', P(12, 3), P(12, 9), 1000);
+    add('W', P(4, 9), P(12, 9)); add('G', P(4, 9));
+  },
+  two: () => { // 10 V -1k- A -1k- 15 V, and 1k from A to ground
+    put('V', P(4, 3), P(4, 9), 10); put('R', P(4, 3), P(10, 3), 1000); put('R', P(10, 3), P(16, 3), 1000);
+    put('V', P(16, 3), P(16, 9), 15); put('R', P(10, 3), P(10, 9), 1000);
+    add('W', P(4, 9), P(16, 9)); add('G', P(4, 9));
+  },
+  bridge: () => { // 12 V, 1k/2k on one side, 2k/1k on the other, 1k across
+    put('V', P(3, 2), P(3, 10), 12); add('W', P(3, 2), P(13, 2));
+    put('R', P(7, 2), P(7, 6), 1000); put('R', P(7, 6), P(7, 10), 2000);
+    put('R', P(13, 2), P(13, 6), 2000); put('R', P(13, 6), P(13, 10), 1000);
+    put('R', P(7, 6), P(13, 6), 1000);
+    add('W', P(3, 10), P(13, 10)); add('G', P(3, 10));
+  },
+  sw: () => { // 12 V, 1k, switch, 1k: closed = 6 mA, open = 0 mA
+    put('V', P(4, 3), P(4, 9), 12); put('R', P(4, 3), P(8, 3), 1000); add('S', P(8, 3), P(12, 3));
+    put('R', P(12, 3), P(12, 9), 1000); add('W', P(4, 9), P(12, 9)); add('G', P(4, 9));
+  },
+  noGround: () => {
+    put('V', P(4, 3), P(4, 9), 12); put('R', P(4, 3), P(10, 3), 1000);
+    put('R', P(10, 3), P(10, 9), 1000); add('W', P(4, 9), P(10, 9));
+  },
+  openEnd: () => { put('V', P(4, 3), P(4, 9), 12); put('R', P(4, 3), P(10, 3), 1000); add('G', P(4, 9)); },
+  short: () => {
+    put('V', P(4, 3), P(4, 9), 12); add('W', P(4, 3), P(8, 3)); add('W', P(8, 3), P(8, 9));
+    add('W', P(8, 9), P(4, 9)); add('G', P(4, 9));
+  }
+};
+// LIBRARY END
+$('lib').onchange = () => {
+  const f = library[$('lib').value];
+  if (!f) return;
+  const name = $('lib').selectedOptions[0].text;
+  els = []; cnt.R = 0; cnt.V = 0; cnt.S = 0; nextId = 1; nextGrp = 1; selected = null; pending = null;
+  f(); changed(); $('run').onclick();
+  msg(`Loaded: ${name}. Work it out by hand first, then compare with the results.`);
+  $('lib').value = '';
+};
 $('example').onclick = () => reset(true);
 $('clear').onclick = () => reset(false);
 
