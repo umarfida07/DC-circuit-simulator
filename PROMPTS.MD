@@ -27,3 +27,11 @@
 **Worked?** Yes
 
 **Notes:** The undo and Redo buttons work, Ctrl+Z works and clicking a switch opens and closes it, wires stretch when I drag a component
+
+
+## Prompt 5
+**Prompt:** Add a button to be able to save a circuit and another button to be able to load that circuit, also add reload, and delete buttons.
+
+**Worked?** Yes
+
+**Notes:** There is an option to load a circuit which i had saved, so it works all good.
