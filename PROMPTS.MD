@@ -26,12 +26,29 @@
 
 **Worked?** Yes
 
-**Notes:** The undo and Redo buttons work, Ctrl+Z works and clicking a switch opens and closes it, wires stretch when I drag a component
+**Notes:** The undo and Redo buttons work, Ctrl+Z works and clicking a switch opens and closes it; wires stretch when I drag a component
 
 
 ## Prompt 5
-**Prompt:** Add a button to be able to save a circuit and another button to be able to load that circuit, also add reload, and delete buttons.
+**Prompt:** Add a button to be able to save a circuit and another button to be able to load that circuit; also add reload and delete buttons.
 
 **Worked?** Yes
 
-**Notes:** There is an option to load a circuit which i had saved, so it works all good.
+**Notes:** There is an option to load a circuit which I had saved, so it works all good.
+
+## Prompt 6
+**Prompt:** Add live current movement; make dots move along the wires to show movement of current in a direction and show live V/I labels.
+
+**Worked?** Yes
+
+**Notes:** After Run, dots move along every wire and part in the direction of the current. The dots move faster in the branches that carry more current.
+
+## Prompt 7
+**Prompt:** Add a switch to the simulator that I can open and close. In a circuit of 12 V, 1 kΩ, switch, 1 kΩ in series, closed should show 6 mA and open should show 0 mA. Clicking the switch while the circuit is running should update the results immediately.
+
+**Worked?** Yes
+
+**Notes:** Closed gives 6 mA. I fixed a problem here: an open switch used to give an error, and now it gives 0 mA with the full 12 V across the switch.
+
+
+
